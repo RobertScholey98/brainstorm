@@ -161,6 +161,16 @@
   p {
     text-wrap: pretty;
   }
+  /*
+   * Tailwind v4 leaves a button with the arrow, so nothing pressable showed the hand. Base UI renders switches,
+   * checkboxes, tabs and menu items as roles rather than buttons, so they are named too, and so is a label that toggles
+   * a checkbox, radio or switch. A disabled control keeps the arrow. A utility such as a select item's
+   * `cursor-default` still wins, since utilities sit in a later layer.
+   */
+  :is(button, select, summary, input:is([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"]), [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="option"], [role^="menuitem"]):not(:disabled, [data-disabled], [aria-disabled="true"]),
+  label:has(:is(input:is([type="checkbox"], [type="radio"]), [role="switch"], [role="checkbox"]):not(:disabled, [data-disabled], [aria-disabled="true"])) {
+    cursor: pointer;
+  }
 }
 
 /*
