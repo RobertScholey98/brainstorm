@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { repoAt } from "../src/core/projectName";
+import { mainCheckoutOf, repoAt } from "../src/core/projectName";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
 
@@ -23,6 +23,14 @@ test("names the main checkout from the repo, a subfolder and a worktree, and not
     "chore-app",
     "chore-app",
     null,
+    null,
+  ]);
+  // The main checkout, for the repo, a subfolder and a worktree alike, which T3 may delete later.
+  const main = realpathSync.native(repo);
+  expect((await Promise.all([repo, join(repo, "src"), join(base, "t3-1cb06952"), outside].map(mainCheckoutOf))).map((p) => p && realpathSync.native(p))).toEqual([
+    main,
+    main,
+    main,
     null,
   ]);
 });

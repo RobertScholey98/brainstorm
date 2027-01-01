@@ -138,6 +138,14 @@ const MIGRATIONS: readonly Migration[] = [
   CREATE TABLE primary_branch(root_id TEXT PRIMARY KEY REFERENCES session, session_id TEXT NOT NULL REFERENCES session);
   `,
   forksBecomeBranches,
+  // An import can start from the folder alone, and T3 finds the project, so its project id is known only once it started.
+  `
+  CREATE TABLE system_import_next(root TEXT PRIMARY KEY, project_id TEXT, state TEXT NOT NULL, thread_id TEXT, link TEXT,
+    error TEXT, at TEXT NOT NULL);
+  INSERT INTO system_import_next SELECT root, project_id, state, thread_id, link, error, at FROM system_import;
+  DROP TABLE system_import;
+  ALTER TABLE system_import_next RENAME TO system_import;
+  `,
 ];
 
 /**
@@ -278,7 +286,7 @@ import type { SystemInputs } from "./system/inputs";
 export type SyncError = { readonly message: string; readonly issues: readonly Issue[]; readonly at: string };
 export type StoredProject = { readonly id: ProjectId; readonly name: string | null; readonly system: SystemId | null };
 
-export type StoredImport = { readonly root: string; readonly projectId: ProjectId; readonly at: string } & PromotionState;
+export type StoredImport = { readonly root: string; readonly projectId: ProjectId | null; readonly at: string } & PromotionState;
 
 export type StoredSystemVersion = {
   readonly system: SystemId;
@@ -1168,7 +1176,7 @@ export class Store {
 
   imports(): StoredImport[] {
     return this.#all("SELECT * FROM system_import ORDER BY at").map((r) => {
-      const base = { root: str(r.root), projectId: str(r.project_id) as ProjectId, at: str(r.at) };
+      const base = { root: str(r.root), projectId: r.project_id === null ? null : (str(r.project_id) as ProjectId), at: str(r.at) };
       const state = str(r.state);
       return state === "started"
         ? { ...base, state, thread: str(r.thread_id) as ThreadId, link: r.link === null ? null : str(r.link) }
@@ -1178,7 +1186,7 @@ export class Store {
     });
   }
 
-  setImport(root: string, projectId: ProjectId, state: PromotionState, at: string): void {
+  setImport(root: string, projectId: ProjectId | null, state: PromotionState, at: string): void {
     this.#run(
       `INSERT INTO system_import(root, project_id, state, thread_id, link, error, at) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(root) DO UPDATE SET project_id = excluded.project_id, state = excluded.state, thread_id = excluded.thread_id, link = excluded.link, error = excluded.error, at = excluded.at`,

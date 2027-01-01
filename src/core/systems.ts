@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { observeWork } from "./agentWork";
-import { repoAt } from "./projectName";
+import { mainCheckoutOf, repoAt } from "./projectName";
 import { PLAIN_ENV, type CheckEnv, type Checker } from "./check";
 import type { Store, SessionSystem, StoredSystem, StoredSystemVersion } from "./store";
 import { catalogMarkdown } from "./system/catalog";
@@ -23,6 +23,7 @@ import {
   type ProjectListing,
   type Result,
   type ReviewAction,
+  type StartResult,
   type SystemCheck,
   type SystemChoice,
   type SystemId,
@@ -414,18 +415,10 @@ export class Systems {
         return fail(alreadyAdded(root, existing, false));
       }
     }
-    const projectId = repairing?.projectId ?? this.#store.projectsHolding(root)[0] ?? null;
-    if (projectId === null) {
-      return fail({
-        code: "invalid_action",
-        message: `Brainstorm doesn't know which T3 project holds ${root}, so it can't start the agent there; start a brainstorm from that project once, then try again`,
-      });
-    }
-    const at = this.#now();
-    this.#store.setImport(root, projectId, { state: "starting" }, at);
+    const known = repairing?.projectId ?? (await this.#holding(root));
+    this.#store.setImport(root, known, { state: "starting" }, this.#now());
     this.#changed();
-    const result = await this.#bridge.start({
-      project: projectId,
+    const result = await this.startOn(root, known, {
       title: repairing === null ? `Import the design system from ${basename(root)}` : `Repair the ${repairing.name} design system`,
       message: importMessage({
         root,
@@ -434,14 +427,33 @@ export class Systems {
       }),
     });
     if (result.kind === "failed") {
-      this.#store.setImport(root, projectId, { state: "failed", error: result.error }, this.#now());
+      this.#store.setImport(root, known, { state: "failed", error: result.error }, this.#now());
     } else {
       const shown = await this.#bridge.snapshot(result.thread, { messages: 0 });
-      this.#store.setImport(root, projectId, { state: "started", thread: result.thread, link: shown.kind === "found" ? shown.snapshot.thread.link : null }, this.#now());
+      this.#store.setImport(root, result.project, { state: "started", thread: result.thread, link: shown.kind === "found" ? shown.snapshot.thread.link : null }, this.#now());
     }
     this.#changed();
     const stored = this.#store.imports().find((i) => samePath(i.root, root));
     return stored === undefined ? fail(noSystem(root)) : ok(stored);
+  }
+
+  /**
+   * Starts a thread on the T3 project that holds `root`: the one given, else one Brainstorm knows by its repo. When it
+   * knows none, T3 finds the project from the folder: the repo's main checkout, since T3 doesn't know a worktree's
+   * folder. Brainstorm keeps the project it learns, for the system's later reviews and promotions.
+   */
+  async startOn(root: string, project: ProjectId | null, thread: { title: string; message: string }): Promise<StartResult> {
+    const known = project ?? (await this.#holding(root));
+    if (known !== null) return this.#bridge.start({ project: known, ...thread });
+    const folder = (await mainCheckoutOf(root)) ?? root;
+    const result = await this.#bridge.start({ project: { folder }, ...thread });
+    if (result.kind === "started") {
+      this.#store.ensureProject(result.project, folder, this.#now(), (await repoAt(folder))?.git ?? null);
+      for (const s of this.#store.systems()) {
+        if (s.projectId === null && samePath(s.source.root, root)) this.#store.updateSystem(s.id, { source: s.source, name: s.name, projectId: result.project });
+      }
+    }
+    return result;
   }
 
   /** Forgets an import, such as one whose thread Rob abandoned. */
@@ -495,13 +507,6 @@ export class Systems {
     if (review.issues.length === 0 && Object.keys(moved).length === 0 && !unsorted) {
       return fail({ code: "invalid_action", message: "there's nothing to send; raise an issue or move a component to another tier first" });
     }
-    const projectId = s.projectId ?? this.#store.projectsHolding(s.source.root)[0] ?? null;
-    if (review.thread === null && projectId === null) {
-      return fail({
-        code: "invalid_action",
-        message: `Brainstorm doesn't know which T3 project holds ${s.source.root}, so it can't start the agent there; start a brainstorm from that project once, then try again`,
-      });
-    }
     const message = reviewMessage({ id: s.id, name: s.name, root: s.source.root, issues: review.issues, moved, unsorted });
     if (Object.keys(moved).length > 0) {
       writeAdapterTiers(s.source, moved);
@@ -515,8 +520,7 @@ export class Systems {
     const sent = thread === null ? null : await this.#bridge.send(thread.id, message);
     if (sent?.kind !== "sent") {
       // No import thread, or T3 lost it: start one on the project.
-      if (projectId === null) return fail({ code: "unavailable", message: `T3 didn't take the review: ${sent?.kind === "failed" ? sent.error : "no thread"}` });
-      const started = await this.#bridge.start({ project: projectId, title: `Review the ${s.name} design system`, message });
+      const started = await this.startOn(s.source.root, this.#store.system(s.id)?.projectId ?? null, { title: `Review the ${s.name} design system`, message });
       if (started.kind === "failed") {
         this.#changed();
         return fail({ code: "unavailable", message: `T3 didn't start the agent: ${started.error}` });
@@ -599,6 +603,11 @@ export class Systems {
       if (theirs !== null && samePath(theirs, repo)) return { id: s.projectId, via: "system" };
     }
     return null;
+  }
+
+  /** The project Brainstorm knows for the repo that holds `root`, or null. */
+  async #holding(root: string): Promise<ProjectId | null> {
+    return (await this.#repoProject(root, (await repoAt(root))?.git ?? null))?.id ?? null;
   }
 
   async #threadProject(thread: ThreadId): Promise<ProjectId | null> {

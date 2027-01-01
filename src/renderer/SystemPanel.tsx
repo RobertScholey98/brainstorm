@@ -509,7 +509,7 @@ function ProposedList({ api, system, send }: { api: Api; system: SessionSystemVi
           <p className="text-xs/relaxed text-fg-muted">The kit had nothing that fit, so the design proposes these. Promote one to add it to the library.</p>
           <ul className="grid gap-2">
             {pending.map((p) => (
-              <ProposedRow key={p.name} api={api} proposed={p} library={system.name} canPromote={system.canPromote} onPromote={(name) => void send({ kind: "promote", name })} />
+              <ProposedRow key={p.name} api={api} proposed={p} library={system.name} onPromote={(name) => void send({ kind: "promote", name })} />
             ))}
           </ul>
         </>
@@ -556,13 +556,11 @@ function ProposedRow({
   api,
   proposed,
   library,
-  canPromote,
   onPromote,
 }: {
   api: Api;
   proposed: ProposedView;
   library: string;
-  canPromote: boolean;
   onPromote: (name: ProposedName) => void;
 }) {
   const promotion = proposed.promotion;
@@ -581,7 +579,7 @@ function ProposedRow({
   else if (promotion?.state === "started") status = <PromoteWork api={api} thread={promotion.thread} link={promotion.link} since={promotion.at} library={library} landed={null} />;
   else if (promotion?.state === "failed") status = <span className="text-xs text-danger">Couldn't start: {promotion.error}</span>;
   const button = (
-    <Button variant="outline" size="xs" disabled={!canPromote || promotion?.state === "starting"} onClick={() => onPromote(proposed.name)} data-promote={proposed.name}>
+    <Button variant="outline" size="xs" disabled={promotion?.state === "starting"} onClick={() => onPromote(proposed.name)} data-promote={proposed.name}>
       <Send data-icon="inline-start" aria-hidden />
       {promotion?.state === "failed" ? "Try again" : "Promote"}
     </Button>
@@ -598,13 +596,7 @@ function ProposedRow({
             {proposed.tier !== null && <span data-proposed-tier={proposed.tier}>· {proposed.tier}</span>}
           </span>
         </span>
-        {inSystem !== null || promotion?.state === "started" ? null : canPromote ? (
-          button
-        ) : (
-          <BlockedHint label="Brainstorm doesn't know the library's T3 project yet" side="left">
-            {button}
-          </BlockedHint>
-        )}
+        {inSystem !== null || promotion?.state === "started" ? null : button}
       </div>
       <p className="text-xs/relaxed text-fg-muted">{proposed.description}</p>
       <p className="text-xs text-fg-muted">

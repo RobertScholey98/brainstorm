@@ -28,7 +28,7 @@ test("migrations run once and reopening keeps the data", () => {
   store.nameProject("p1" as ProjectId, "brainstorm");
   store.close();
   const reopened = new Store(path);
-  expect(reopened.schemaVersion()).toBe(12);
+  expect(reopened.schemaVersion()).toBe(13);
   expect(reopened.session(session)).toEqual({ id: session, projectId: "p1", title: "Wheel", brief: "", createdAt: at });
   expect(reopened.sessions(null).map((s) => s.projectName)).toEqual(["brainstorm"]);
   reopened.close();
@@ -41,7 +41,7 @@ test("a version 1 store gains a null name for the projects it already has", () =
   v1.exec("ALTER TABLE project DROP COLUMN name; DROP TABLE ui_pref; ALTER TABLE block_content ADD COLUMN about TEXT; ALTER TABLE session DROP COLUMN settled_at; ALTER TABLE session DROP COLUMN unsettled_at; DROP TABLE fork; DROP TABLE variant_seen; DROP TABLE promotion; DROP TABLE iteration_proposed; DROP TABLE proposed_content; DROP TABLE session_theme; ALTER TABLE session DROP COLUMN system_n; ALTER TABLE session DROP COLUMN system_id; DROP TABLE design_system_theme; DROP TABLE design_system_version; DROP TABLE project_system; ALTER TABLE project DROP COLUMN repo_git; DROP TABLE design_system; DROP TABLE system_import; DROP TABLE main_choice; DROP TABLE graft; DROP TABLE trashed; DROP TABLE primary_branch; PRAGMA user_version = 1;");
   v1.close();
   const store = new Store(path);
-  expect(store.schemaVersion()).toBe(12);
+  expect(store.schemaVersion()).toBe(13);
   expect(store.sessions(null).map((s) => [s.id, s.projectName])).toEqual([[session, null]]);
   store.close();
 });
@@ -121,7 +121,7 @@ test("a version 3 store drops variant notes and stores each noted block under th
 
   const store = new Store(path);
   const hash = contentHash(files);
-  expect(store.schemaVersion()).toBe(12);
+  expect(store.schemaVersion()).toBe(13);
   expect(store.iterationBlocks(session, 1 as IterationN)).toEqual([{ id: "wheel/neon" as BlockId, hash }]);
   expect(store.iterationBlocks(session, 2 as IterationN)).toEqual([{ id: "wheel/neon" as BlockId, hash }]);
   expect(store.content(hash as ContentHash)).toEqual({ hash, files, compiled: "compiled", parts: [] });
@@ -164,7 +164,7 @@ const RETRY_THERE = "Brainstorm now keeps every branch on one thread; retry to s
 test("a version 9 store turns forks into branches: their iterations continue the parent's numbers, on the root's thread", async () => {
   const path = v9Store();
   const store = new Store(path);
-  expect(store.schemaVersion()).toBe(12);
+  expect(store.schemaVersion()).toBe(13);
   const ns = (id: SessionId) => [1, 2, 3, 4, 5, 6].filter((n) => store.iteration(id, n as IterationN) !== null);
   expect(ns(v9.root)).toEqual([1, 2, 3]);
   expect(ns(v9.fork), "a fork from 2 starts at 3").toEqual([3, 4]);
@@ -260,7 +260,28 @@ test("a version 9 store gives each project its system when exactly one system ca
   insert.run("ds_loose", "Loose", null, at);
   v9.close();
   const store = new Store(path);
-  expect(store.schemaVersion()).toBe(12);
+  expect(store.schemaVersion()).toBe(13);
   expect(["proj-one", "proj-two", "p1"].map((p) => store.projectSystem(p as ProjectId))).toEqual(["ds_one", null, null]);
+  store.close();
+});
+
+test("a version 12 store keeps its imports, and an import can then wait without a project", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "bs-store-")), "brainstorm.db");
+  new Store(path).close();
+  // Version 12's table, as v0.3.2 made it, with an import it started.
+  const v12 = new DatabaseSync(path);
+  v12.exec(`DROP TABLE system_import;
+    CREATE TABLE system_import(root TEXT PRIMARY KEY, project_id TEXT NOT NULL, state TEXT NOT NULL, thread_id TEXT, link TEXT,
+      error TEXT, at TEXT NOT NULL);
+    INSERT INTO system_import VALUES ('C:\\code\\app', 'p1', 'started', '${t1}', 'https://t3/x', NULL, '${at}');
+    PRAGMA user_version = 12;`);
+  v12.close();
+
+  const store = new Store(path);
+  expect(store.schemaVersion()).toBe(13);
+  const kept = { root: "C:\\code\\app", projectId: "p1", at, state: "started", thread: t1, link: "https://t3/x" };
+  expect(store.imports()).toEqual([kept]);
+  store.setImport("C:\\code\\other", null, { state: "failed", error: "no project" }, "2026-11-05T11:00:00.000Z");
+  expect(store.imports()).toEqual([kept, { root: "C:\\code\\other", projectId: null, at: "2026-11-05T11:00:00.000Z", state: "failed", error: "no project" }]);
   store.close();
 });

@@ -26,7 +26,9 @@ Observed on 2026-11-06 (`t3 v0.1.8-nightly.20261104.4179`). It starts a thread i
 - `--json` prints `{ "threadId": "…", "projectId": "…", "runId": "…" | null }`.
 - `--base-dir <dir>` picks another T3 data directory, like `T3CODE_HOME`.
 
-Brainstorm runs `thread start --title "<safe title>" --json <projectId> -` for a brainstorm's fresh thread and for a promotion, with the first message on stdin, no `--worktree` (the brainstorm's agent runs in the project folder) and no `--wait`. Branches start no thread of their own; they share their brainstorm's (ADR 010). The title goes on the command line, so `safeTitle` in the bridge keeps only letters, digits, spaces and `,.'()?+=/_-`, cut to 80 characters, and quotes it. The bridge reads only `threadId`.
+Brainstorm runs `thread start --title "<safe title>" --json <projectId> -` for a brainstorm's fresh thread and for a promotion, with the first message on stdin, no `--worktree` (the brainstorm's agent runs in the project folder) and no `--wait`. Branches start no thread of their own; they share their brainstorm's (ADR 010). The title goes on the command line, so `safeTitle` in the bridge keeps only letters, digits, spaces and `,.'()?+=/_-`, cut to 80 characters, and quotes it. The bridge reads `threadId` and `projectId`.
+
+An import, a review or a promotion starts its thread on the project that holds a design system's folder. When Brainstorm has no id for that project, because no brainstorm has run there, it passes the folder instead: the repo's main checkout, since T3 didn't know a worktree's folder (on 2026-11-08, `thread list --project C:\Users\rober\code\robnet` found that main checkout's project). It saves the `projectId` that `--json` prints, so the next thread goes by id. On Windows the folder is quoted for cmd.exe, so the bridge refuses one with a quote, a `%` or a line break, or one that ends in a backslash, which the CLI would read as escaping the closing quote. A folder no project holds gets the unknown-project message, which the bridge turns into: add the folder as a project in T3.
 
 ## `t3 thread send <thread> <message|->`
 

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { isAbsolute, posix, win32 } from "node:path";
 import { z } from "zod";
 import { zBranded } from "../parse";
 import {
@@ -9,6 +9,7 @@ import {
   parseThreadId,
   THREAD_ID_PATTERN,
   type AgentBridge,
+  type ProjectRef,
   type SendResult,
   type SnapshotResult,
   type StartResult,
@@ -19,6 +20,7 @@ import {
 
 const TIMEOUT_MS = 15_000;
 const MISSING = /is no longer available/;
+const NO_PROJECT = /No T3 Code project matches/;
 
 const WINDOWS = process.platform === "win32";
 
@@ -118,11 +120,27 @@ function runThread(cli: string, args: readonly string[], stdin: string, timeoutM
   });
 }
 
-const startShape = z.object({ threadId: zBranded(z.string(), parseThreadId, "thread id") });
+const startShape = z.object({ threadId: zBranded(z.string(), parseThreadId, "thread id"), projectId: zBranded(z.string(), parseProjectId, "project id") });
 
 /** T3 project ids seen so far are UUIDs; anything else cmd.exe might misread is refused before it reaches a command line. */
 const PROJECT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const TITLE_MAX = 80;
+
+/**
+ * The project argument for `thread start`, or why it can't go on the command line. A folder must be absolute. On
+ * Windows it is quoted for cmd.exe, so it can't hold a quote, a `%` or a line break, nor end in a backslash, which the
+ * CLI would read as escaping the closing quote.
+ */
+export function projectArg(project: ProjectRef, platform: NodeJS.Platform = process.platform): { arg: string } | { error: string } {
+  if (typeof project === "string") return PROJECT_PATTERN.test(project) ? { arg: project } : { error: `"${project}" is not a T3 project id` };
+  const folder = project.folder;
+  const absolute = platform === "win32" ? win32.isAbsolute(folder) : isAbsolute(folder);
+  if (!absolute) return { error: `${JSON.stringify(folder)} isn't an absolute folder` };
+  if (platform === "win32" && (/["%\r\n]/.test(folder) || folder.endsWith("\\"))) {
+    return { error: `the folder ${JSON.stringify(folder)} has characters cmd.exe would misread` };
+  }
+  return { arg: folder };
+}
 
 /**
  * A thread title is Rob's words, so before it goes on the command line it keeps only characters cmd.exe treats as
@@ -184,13 +202,19 @@ export function createT3Bridge(options: { cli?: string; timeoutMs?: number } = {
 
     async start({ project, title, message }): Promise<StartResult> {
       if (!usable) return { kind: "failed", error: `the t3 CLI path ${JSON.stringify(cli)} contains characters cmd.exe would misread` };
-      if (!PROJECT_PATTERN.test(project)) return { kind: "failed", error: `"${project}" is not a T3 project id` };
+      const target = projectArg(project);
+      if ("error" in target) return { kind: "failed", error: target.error };
       const safe = safeTitle(title);
-      const args = ["start", ...(safe === null ? [] : ["--title", safe]), "--json", project, "-"];
+      const args = ["start", ...(safe === null ? [] : ["--title", safe]), "--json", target.arg, "-"];
       const run = await runThread(cli, args, message, timeoutMs);
-      if (run.code !== 0 || run.timedOut) return { kind: "failed", error: describeFailure(run, timeoutMs) };
+      if (run.code !== 0 || run.timedOut) {
+        if (typeof project !== "string" && !run.timedOut && NO_PROJECT.test(run.stderr)) {
+          return { kind: "failed", error: `T3 has no project that holds ${project.folder}; add the folder as a project in T3, then try again` };
+        }
+        return { kind: "failed", error: describeFailure(run, timeoutMs) };
+      }
       const parsed = parseJson(run.stdout, startShape, "start");
-      return parsed.ok ? { kind: "started", thread: parsed.value.threadId } : { kind: "failed", error: parsed.error };
+      return parsed.ok ? { kind: "started", thread: parsed.value.threadId, project: parsed.value.projectId } : { kind: "failed", error: parsed.error };
     },
   };
 }

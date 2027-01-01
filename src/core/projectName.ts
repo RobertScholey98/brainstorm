@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { basename, dirname } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -24,4 +24,13 @@ async function gitCommonDir(dir: string): Promise<string | null> {
 export async function repoAt(dir: string): Promise<{ readonly git: string; readonly name: string | null } | null> {
   const git = await gitCommonDir(dir);
   return git === null ? null : { git, name: basename(dirname(git)) || null };
+}
+
+/**
+ * The main checkout of the repo at `dir`, from the repo itself, a subfolder or a worktree. Null outside a git repo, and
+ * for a repo whose git dir isn't a `.git` folder in its checkout, such as a submodule.
+ */
+export async function mainCheckoutOf(dir: string): Promise<string | null> {
+  const git = await gitCommonDir(dir);
+  return git !== null && basename(git) === ".git" ? resolve(dirname(git)) : null;
 }
