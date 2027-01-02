@@ -508,13 +508,17 @@ export type SnapshotResult =
 
 export type SendResult = { readonly kind: "sent" } | { readonly kind: "failed"; readonly error: string };
 
-export type StartResult = { readonly kind: "started"; readonly thread: ThreadId } | { readonly kind: "failed"; readonly error: string };
+/** `project` is the project T3 started the thread in, which a start from a folder learns this way. */
+export type StartResult = { readonly kind: "started"; readonly thread: ThreadId; readonly project: ProjectId } | { readonly kind: "failed"; readonly error: string };
+
+/** A T3 project by id, or by a folder inside it when Brainstorm doesn't know the id; T3 finds the project that holds it. */
+export type ProjectRef = ProjectId | { readonly folder: string };
 
 export interface AgentBridge {
   send(thread: ThreadId, message: string): Promise<SendResult>;
   snapshot(thread: ThreadId, options: { readonly messages: number }): Promise<SnapshotResult>;
   /** Starts a thread in `project` with `message` as its first turn. */
-  start(input: { readonly project: ProjectId; readonly title: string; readonly message: string }): Promise<StartResult>;
+  start(input: { readonly project: ProjectRef; readonly title: string; readonly message: string }): Promise<StartResult>;
 }
 
 export type Observation =
@@ -867,8 +871,11 @@ export type ReviewAction =
   | { readonly kind: "send" }
   | { readonly kind: "confirm" };
 
-/** An agent importing a project's design system in a T3 thread (ADR 008). */
-export type SystemImport = { readonly root: string; readonly projectId: ProjectId; readonly at: string } & PromotionState;
+/**
+ * An agent importing a project's design system in a T3 thread (ADR 008). `projectId` is null while T3 finds the project
+ * from the folder, and stays null if it found none.
+ */
+export type SystemImport = { readonly root: string; readonly projectId: ProjectId | null; readonly at: string } & PromotionState;
 
 /** What `brainstorm system check` decides: every gate an agent import must pass before `system add`. */
 export type SystemCheck = {
@@ -963,8 +970,6 @@ export type SessionSystemView = {
   readonly theme: ThemeState;
   readonly themes: readonly SavedTheme[];
   readonly proposed: readonly ProposedView[];
-  /** Whether a T3 project is known for the system's source, so Promote can start a thread there. */
-  readonly canPromote: boolean;
   /** What the newest version changes against the session's, by exported component name; empty when they're the same. */
   readonly upgrade: {
     readonly added: readonly string[];

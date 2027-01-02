@@ -5,7 +5,8 @@
 //   "threads": { "<threadId>": { "projectId", "title", "status", "activeRunId", "latestRunId",
 //                               "pendingRequestCount", "messages": [{ "role", "runId", "text" }], "missing" } },
 //   "sent": [{ "thread", "message" }],
-//   "started": [{ "thread", "project", "title", "message" }] }  threads `thread start` made, newest last
+//   "started": [{ "thread", "project", "title", "message" }],  threads `thread start` made, newest last
+//   "projects": { "<projectId>": "<folder>" } }  where `thread start` finds a project from a folder
 // Output mirrors the real shapes recorded in docs/t3-cli.md. control.mjs moves threads through runs for verify scripts.
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
@@ -86,9 +87,12 @@ switch (command) {
   }
   case "start": {
     // `thread start [--title <t>] --json <project> -`: a new thread in the project folder, its first message from stdin.
-    const [project, message] = positionals;
-    const known = Object.values(state.threads ?? {}).some((t) => t.projectId === project);
-    if (!known) fail(`No T3 Code project matches '${project}'. Pass a project id or a path inside a project.`);
+    // `<project>` is a project id, or a folder inside one of the projects in `state.projects`.
+    const [arg, message] = positionals;
+    const norm = (p) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const byFolder = Object.entries(state.projects ?? {}).find(([, root]) => norm(arg) === norm(root) || norm(arg).startsWith(`${norm(root)}/`))?.[0];
+    const project = Object.values(state.threads ?? {}).some((t) => t.projectId === arg) ? arg : byFolder;
+    if (project === undefined) fail(`No T3 Code project matches '${arg}'. Pass a project id or a path inside a project.`);
     const text = message === "-" ? readFileSync(0, "utf8") : message;
     const n = (state.started ?? []).length + 1;
     const id = `5a000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

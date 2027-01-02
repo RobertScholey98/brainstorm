@@ -967,7 +967,6 @@ export class Brainstorm {
       theme: this.#themeState(id),
       themes: this.#store.themes(ref.id),
       proposed,
-      canPromote: system?.projectId != null,
       upgrade: {
         ...componentChanges(version.manifest, newest.manifest),
         ...(newest.n > ref.n
@@ -1358,15 +1357,11 @@ export class Brainstorm {
     const latest = this.#store.latestIteration(id);
     const stored = latest === null ? undefined : this.#store.iterationProposed(id, latest.n).find((p) => p.name === name);
     if (system === null || stored === undefined) return notFound("proposed", `${id} has no proposed component ${name}`);
-    if (system.projectId === null) {
-      return invalid(`Brainstorm doesn't know which T3 project holds ${system.source.root}; start a brainstorm from that project once, or add the system from a thread there`);
-    }
     const files = this.#store.proposedContent(stored.hash).files;
     const draft = readStoredProposed(name, files);
     this.#store.setPromotion(id, name, { state: "starting" }, this.#now());
     this.#emit(id);
-    const result = await this.#bridge.start({
-      project: system.projectId,
+    const result = await this.#systems.startOn(system.source.root, system.projectId, {
       title: `Promote ${name} into ${system.name}`,
       message: promoteMessage({
         session,
